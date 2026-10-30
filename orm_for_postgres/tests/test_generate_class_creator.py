@@ -25,17 +25,17 @@ class TestCreateTable(unittest.TestCase):
         
         self.assertEqual(test_class.__query__, "CREATE TABLE IF NOT EXISTS test_class(\n    name JSON\n);")
         
-    def test_float_type(self):
+    def test_real_type(self):
         @Entity
         class test_class:
-            name: float
+            name: Real
         
-        self.assertEqual(test_class.__query__, "CREATE TABLE IF NOT EXISTS test_class(\n    name FLOAT\n);")
+        self.assertEqual(test_class.__query__, "CREATE TABLE IF NOT EXISTS test_class(\n    name REAL\n);")
         
     def test_double_type(self):
         @Entity
         class test_class:
-            name: Double
+            name: float
         
         self.assertEqual(test_class.__query__, "CREATE TABLE IF NOT EXISTS test_class(\n    name DOUBLE PRECISION\n);")
         

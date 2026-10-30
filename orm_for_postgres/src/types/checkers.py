@@ -11,14 +11,18 @@ TEXT_CHECK = lambda name, type_var: f'{name} TEXT' if checkType(type_var, str) e
 INT_CHECK = lambda name, type_var: f'{name} INT' if type_var is int else None
 DATETIME_CHECK = lambda name, type_var: f'{name} DATE' if checkType(type_var, datetime) else None
 JSON_CHECK = lambda name, type_var: f'{name} JSON' if checkType(type_var, dict) else None
-FLOAT_CHECK = lambda name, type_var: f'{name} FLOAT' if checkType(type_var, float) else None
+FLOAT_CHECK = lambda name, type_var: f'{name} DOUBLE PRECISION' if checkType(type_var, float) else None
+BIT_CHECK = lambda name, type_var: f'{name} BOOLEAN' if checkType(type_var, bool) else None
 
-
-DOUBLE_CHECK = lambda name, type_var: f'{name} {str(type_var)}' if checkType(type_var, Double) else None
+DOUBLE_CHECK = lambda name, type_var: f'{name} {str(type_var)}' if checkType(type_var, Real) else None
 BITINT_CHECK = lambda name, type_var: f'{name} {str(type_var)}' if checkType(type_var, BigInt) else None
 SMALLINT_CHECK = lambda name, type_var: f'{name} {str(type_var)}' if checkType(type_var, SmallInt) else None
-BIT_CHECK = lambda name, type_var: f'{name} {str(type_var)}' if checkType(type_var, bool) else None
 NUMERIC_CHECK = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Numeric) else None
+NUMERIC_SERIAL = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Serial) else None
+NUMERIC_MONEY = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Money) else None
+NUMERIC_XML = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Xml) else None
+
+
 
 all_variables = [name for name in globals() if '_CHECK' in name]
 all_checkers = [globals()[var]for var in all_variables]
