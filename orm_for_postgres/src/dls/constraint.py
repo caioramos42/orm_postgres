@@ -1,6 +1,3 @@
-from typing import Any, Callable
-
-
 class ConstraintExpression:
     def __init__(self, sql: str):
         self.sql = sql
@@ -36,6 +33,23 @@ class ConstraintColumn:
     def __le__(self, value): return self._expr("<=", value)
     def __eq__(self, value): return self._expr("=", value)
     def __ne__(self, value): return self._expr("<>", value)
+
+    def _regex(self, op, pattern):
+        if not isinstance(pattern, str):
+            raise TypeError("regex pattern must be a str")
+        return self._expr(op, pattern)
+
+    def regex(self, pattern: str):       # ~
+        return self._regex("~", pattern)
+
+    def iregex(self, pattern: str):      # ~*  (ignora maiúsculas/minúsculas)
+        return self._regex("~*", pattern)
+
+    def not_regex(self, pattern: str):   # !~
+        return self._regex("!~", pattern)
+
+    def not_iregex(self, pattern: str):  # !~*
+        return self._regex("!~*", pattern)
 
     __hash__ = object.__hash__
 

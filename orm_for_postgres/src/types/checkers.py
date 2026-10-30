@@ -22,8 +22,6 @@ NUMERIC_SERIAL = lambda name, type_var: f"{name} {str(type_var)}" if checkType(t
 NUMERIC_MONEY = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Money) else None
 NUMERIC_XML = lambda name, type_var: f"{name} {str(type_var)}" if checkType(type_var, Xml) else None
 
-
-
 all_variables = [name for name in globals() if '_CHECK' in name]
 all_checkers = [globals()[var]for var in all_variables]
     

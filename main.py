@@ -18,6 +18,10 @@ class FazendaFeliz:
     data_now: datetime
     
     @staticmethod
+    @Constraint(lambda c: (c.id > 0) & (c.id != 0))
+    def id_bigger_then_zero():...
+    
+    @staticmethod
     @Query(
            "SELECT *",
            "FROM fazenda"
@@ -41,10 +45,6 @@ class FazendaFeliz:
            "LIMIT %s"
         )
     def get_farm_by_name_with_limit(name: str, limit: int) -> dict:...
-    
-    @staticmethod
-    @Constraint(id > 0)
-    def id_bigger_then_zero():...
 
 
 # @Transaction
@@ -60,6 +60,6 @@ class FazendaFeliz:
 
 # Transaction_test.execute()
 
-print(FazendaFeliz.__query)
+print(FazendaFeliz.__query__)
 print(FazendaFeliz.get_farm_by_name_with_limit('Fazenda%',1))
 
