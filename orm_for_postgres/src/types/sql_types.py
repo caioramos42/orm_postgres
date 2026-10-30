@@ -1,28 +1,6 @@
 class DBType(type):    
     def __str__(cls) -> str:
         return cls.__name__.upper()
-
-class DBConstraint(type):
-    def __str__(cls) -> str:
-            return cls.__name__.upper()
-    def __class_getitem__(cls, params):
-
-        if not isinstance(params, tuple):
-            cls.params = (params,)
-        else:
-            cls.params = params
-        return cls
-
-class PrimaryKey(DBConstraint): pass
-
-class ForeignKey(DBConstraint): pass
-
-class Nullable(DBConstraint): pass
-
-class Identity(DBConstraint):
-    def __str__(self) -> str:
-        return f"GENERATED ALWAYS AS IDENTITY"
-
 class Collumn:
     def __class_getitem__(cls, params):
         if not isinstance(params, tuple):

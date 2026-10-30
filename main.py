@@ -1,25 +1,29 @@
-from typing import Any
+from typing import Any, Optional
 from dotenv import load_dotenv
+from orm_for_postgres.src.constraints.constraints import Identity, PrimaryKey, Unique
 from orm_for_postgres.src.decorators.classes.entity import Entity
 from orm_for_postgres.src.decorators.classes.transaction import Transaction
 from orm_for_postgres.src.decorators.functions.constraint import Constraint
 from orm_for_postgres.src.decorators.functions.query import Query
 from orm_for_postgres.src.decorators.functions.transactions import Rollback
-from orm_for_postgres.src.types.sql_types import Collumn
+from orm_for_postgres.src.types.sql_types import BigInt, Collumn
 from datetime import datetime
 
 load_dotenv()
 
 @Entity
 class FazendaFeliz:
-    id: int
-    name : str
+    id: PrimaryKey[Identity[BigInt]]
+    name : Optional[str]
     value: float
     data_now: datetime
     
     @staticmethod
     @Constraint(lambda c: (c.id > 0) & (c.id != 0))
     def id_bigger_then_zero():...
+    
+    @Constraint(lambda c: Unique(c.value))
+    def value_unique():...
     
     @staticmethod
     @Query(
