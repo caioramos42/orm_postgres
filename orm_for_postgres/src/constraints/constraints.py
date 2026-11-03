@@ -1,9 +1,10 @@
 import re
 from types import UnionType
-from typing import Annotated, Union, get_args, get_origin
+from typing import Annotated, Optional, Union, get_args, get_origin
 
 from orm_for_postgres.src.dls.constraint import ConstraintColumn
 from orm_for_postgres.src.types.checkers import get_sql_type
+from orm_for_postgres.src.decorators.classes.base_entity import EntityBase
 
 def _column_name(column) -> str:
     if isinstance(column, ConstraintColumn):
@@ -67,18 +68,51 @@ class Identity(DBConstraint):
 
 class Nullable(DBConstraint): ...
 
-class ForeignKey(DBConstraint):
-    marker_args = 1
-    _REF = re.compile(r"^(\w+)\.(\w+)$")
+import re
+from typing import Optional, Type
 
-    def __init__(self, reference: str):
-        if not isinstance(reference, str) or not self._REF.match(reference):
-            raise ValueError("ForeignKey reference must be a 'table.column' string")
+
+class ForeignKey(DBConstraint):
+
+    marker_args = 1
+
+    def __init__(
+        self,
+        reference: Type[EntityBase],
+        table_column: Optional[str] = None,
+        reference_column: Optional[str] = None
+    ):
+        if not issubclass(reference, EntityBase):
+            raise TypeError(
+                "ForeignKey reference must be an EntityBase subclass"
+            )
+
         super().__init__(reference)
-        self.table, self.column = reference.split(".")
+
+        self.reference = reference
+        self.table = reference.__table_name__
+
+        self.column = table_column
+        self.reference_column = reference_column or "id"
+
+    def infer_column(self, attribute_name: str) -> str:
+
+        if self.column:
+            return self.column
+
+        # Exemplo: fazenda_triste_id -> fazenda_triste
+        pattern = rf"^{re.escape(self.table)}(?:_.+)?_id$"
+
+        if re.fullmatch(pattern, attribute_name):
+            return attribute_name
+
+        return "id"
 
     def column_sql(self) -> str:
-        return f"REFERENCES {self.table}({self.column})"
+        return (
+            f"REFERENCES "
+            f"{self.table}({self.reference_column})"
+        )
     
 def parse_column(annotation):
     nullable, markers = False, []

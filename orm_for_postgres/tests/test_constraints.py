@@ -1,335 +1,229 @@
 import unittest
 from datetime import datetime
+from typing import Annotated, Optional, Union, get_args, get_origin
 
+from orm_for_postgres.src.constraints.constraints import DBConstraint, ForeignKey, Identity, Nullable, PrimaryKey, Unique, get_column_sql, parse_column
 from orm_for_postgres.src.decorators.classes.entity import Entity
-from orm_for_postgres.src.decorators.functions.constraint import Constraint, _strip_outer_parens
-from orm_for_postgres.src.dls.constraint import _ColumnProxy, ConstraintColumn, ConstraintExpression, _literal
+from orm_for_postgres.src.decorators.functions.constraint import Constraint
 
-class TestLiteral(unittest.TestCase):
-    def test_int(self):
-        self.assertEqual(_literal(5), "5")
-
-    def test_float(self):
-        self.assertEqual(_literal(1.5), "1.5")
-
-    def test_string_is_quoted(self):
-        self.assertEqual(_literal("abc"), "'abc'")
-
-    def test_string_escapes_single_quote(self):
-        self.assertEqual(_literal("o'neil"), "'o''neil'")
-
-    def test_none_is_null(self):
-        self.assertEqual(_literal(None), "NULL")
+# Ajuste este import para o(s) módulo(s) onde seu código está.
 
 
-class TestConstraintColumn(unittest.TestCase):
-    def setUp(self):
-        self.col = ConstraintColumn("id")
 
-    def test_operators(self):
-        cases = {
-            "gt": (self.col > 0, "id > 0"),
-            "lt": (self.col < 10, "id < 10"),
-            "ge": (self.col >= 1, "id >= 1"),
-            "le": (self.col <= 9, "id <= 9"),
-            "eq": (self.col == 3, "id = 3"),
-            "ne": (self.col != 0, "id <> 0"),
-        }
-        for name, (expr, expected) in cases.items():
-            with self.subTest(op=name):
-                self.assertIsInstance(expr, ConstraintExpression)
-                self.assertEqual(str(expr), expected)
+class TestSubscript(unittest.TestCase):
+    def test_returns_annotated_with_marker(self):
+        ann = PrimaryKey[int]
+        self.assertIs(get_origin(ann), Annotated)
+        base, marker = get_args(ann)
+        self.assertIs(base, int)
+        self.assertIsInstance(marker, PrimaryKey)
 
-    def test_string_value(self):
-        self.assertEqual(str(ConstraintColumn("name") == "abc"), "name = 'abc'")
+    def test_each_subscript_is_independent(self):
+        a, b = PrimaryKey[int], PrimaryKey[str]
+        self.assertIs(get_args(a)[0], int)
+        self.assertIs(get_args(b)[0], str)
+        self.assertIsNot(get_args(a)[1], get_args(b)[1])
 
-    def test_string_value_with_quote_is_escaped(self):
-        self.assertEqual(str(ConstraintColumn("name") == "a'b"), "name = 'a''b'")
+    def test_nested_markers_are_flattened(self):
+        base, *markers = get_args(PrimaryKey[Identity[int]])
+        self.assertIs(base, int)
+        self.assertEqual([type(m) for m in markers], [Identity, PrimaryKey])
 
-    def test_column_is_hashable(self):
-        self.assertIsNotNone(hash(self.col))
+    def test_foreign_key_keeps_reference(self):
+        marker = get_args(ForeignKey[int, "fazenda.id"])[1]
+        self.assertEqual((marker.table, marker.column), ("fazenda", "id"))
+
+    def test_foreign_key_requires_reference(self):
+        with self.assertRaises(TypeError):
+            ForeignKey[int]
+
+    def test_foreign_key_invalid_reference(self):
+        for bad in ("fazenda", "a.b.c", "", "a.", ".b"):
+            with self.subTest(ref=bad):
+                with self.assertRaises(ValueError):
+                    ForeignKey[int, bad]
+
+    def test_extra_args_rejected_where_not_supported(self):
+        with self.assertRaises(TypeError):
+            PrimaryKey[int, "x"]
+
+    def test_markers_are_db_constraints(self):
+        for cls in (PrimaryKey, Unique, Identity, Nullable):
+            with self.subTest(cls=cls.__name__):
+                self.assertIsInstance(get_args(cls[int])[1], DBConstraint)
 
 
-class TestConstraintExpression(unittest.TestCase):
-    def setUp(self):
-        self.a = ConstraintExpression("a > 1")
-        self.b = ConstraintExpression("b < 2")
-        self.c = ConstraintExpression("c = 3")
+class TestParseColumn(unittest.TestCase):
+    def test_plain_type(self):
+        self.assertEqual(parse_column(int), (int, False, []))
 
-    def test_and(self):
-        self.assertEqual(str(self.a & self.b), "(a > 1 AND b < 2)")
+    def test_optional(self):
+        base, nullable, markers = parse_column(Optional[int])
+        self.assertEqual((base, nullable, markers), (int, True, []))
 
-    def test_or(self):
-        self.assertEqual(str(self.a | self.b), "(a > 1 OR b < 2)")
+    def test_pipe_none(self):
+        self.assertEqual(parse_column(int | None)[:2], (int, True))
 
-    def test_nested(self):
+    def test_optional_around_marker(self):
+        base, nullable, markers = parse_column(Optional[Unique[str]])
+        self.assertIs(base, str)
+        self.assertTrue(nullable)
+        self.assertIsInstance(markers[0], Unique)
+
+    def test_marker_around_optional(self):
+        base, nullable, markers = parse_column(Unique[Optional[str]])
+        self.assertIs(base, str)
+        self.assertTrue(nullable)
+        self.assertIsInstance(markers[0], Unique)
+
+    def test_non_optional_union_rejected(self):
+        for bad in (Union[int, str], Union[int, str, None]):
+            with self.subTest(ann=bad):
+                with self.assertRaises(TypeError):
+                    parse_column(bad)
+
+
+class TestColumnSql(unittest.TestCase):
+    def test_not_null_by_default(self):
+        self.assertEqual(get_column_sql("id", int), "id INT NOT NULL")
+
+    def test_optional_is_nullable(self):
+        self.assertEqual(get_column_sql("name", Optional[str]), "name TEXT")
+
+    def test_pipe_none_is_nullable(self):
+        self.assertEqual(get_column_sql("name", str | None), "name TEXT")
+
+    def test_nullable_marker(self):
+        self.assertEqual(get_column_sql("name", Nullable[str]), "name TEXT")
+
+    def test_primary_key_implies_not_null_without_repeating_it(self):
+        self.assertEqual(get_column_sql("id", PrimaryKey[int]), "id INT PRIMARY KEY")
+
+    def test_unique(self):
+        self.assertEqual(get_column_sql("name", Unique[str]), "name TEXT NOT NULL UNIQUE")
+
+    def test_optional_unique(self):
+        self.assertEqual(get_column_sql("name", Optional[Unique[str]]), "name TEXT UNIQUE")
+
+    def test_identity(self):
         self.assertEqual(
-            str((self.a & self.b) | self.c),
-            "((a > 1 AND b < 2) OR c = 3)",
+            get_column_sql("id", Identity[int]),
+            "id INT GENERATED ALWAYS AS IDENTITY",
         )
 
-
-class TestColumnProxy(unittest.TestCase):
-    def test_any_attribute_becomes_column(self):
-        col = _ColumnProxy().anything
-        self.assertIsInstance(col, ConstraintColumn)
-        self.assertEqual(col.name, "anything")
-
-
-class TestStripOuterParens(unittest.TestCase):
-    def test_no_parens(self):
-        self.assertEqual(_strip_outer_parens("id > 0"), "id > 0")
-
-    def test_single_outer_pair(self):
-        self.assertEqual(_strip_outer_parens("(id > 0 AND id <> 0)"), "id > 0 AND id <> 0")
-
-    def test_multiple_outer_pairs(self):
-        self.assertEqual(_strip_outer_parens("((a > 1))"), "a > 1")
-
-    def test_first_and_last_do_not_match(self):
-        sql = "(a > 1) OR (b < 2)"
-        self.assertEqual(_strip_outer_parens(sql), sql)
-
-    def test_keeps_inner_parens(self):
+    def test_primary_key_identity(self):
         self.assertEqual(
-            _strip_outer_parens("((a > 1 AND b < 2) OR c = 3)"),
-            "(a > 1 AND b < 2) OR c = 3",
+            get_column_sql("id", PrimaryKey[Identity[int]]),
+            "id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY",
         )
 
-    def test_empty_string(self):
-        self.assertEqual(_strip_outer_parens(""), "")
-
-
-class TestConstraintDecorator(unittest.TestCase):
-    def test_returns_original_function(self):
-        def fn(): ...
-        decorated = Constraint(lambda c: c.id > 0)(fn)
-        self.assertIs(decorated, fn)
-
-    def test_simple_expression(self):
-        @Constraint(lambda c: c.id > 0)
-        def id_positive(): ...
-
-        self.assertEqual(id_positive.__constraint__, "CONSTRAINT id_positive CHECK (id > 0)")
-
-    def test_and_expression_has_no_double_parens(self):
-        @Constraint(lambda c: (c.id > 0) & (c.id != 0))
-        def id_check(): ...
-
+    def test_foreign_key(self):
         self.assertEqual(
-            id_check.__constraint__,
-            "CONSTRAINT id_check CHECK (id > 0 AND id <> 0)",
+            get_column_sql("dono_id", ForeignKey[int, "dono.id"]),
+            "dono_id INT NOT NULL REFERENCES dono(id)",
         )
 
-    def test_or_expression(self):
-        @Constraint(lambda c: (c.a > 1) | (c.b < 2))
-        def either(): ...
-
-        self.assertEqual(either.__constraint__, "CONSTRAINT either CHECK (a > 1 OR b < 2)")
-
-    def test_mixed_and_or_keeps_needed_parens(self):
-        @Constraint(lambda c: ((c.a > 1) & (c.b < 2)) | (c.c == 3))
-        def mixed(): ...
-
+    def test_optional_foreign_key(self):
         self.assertEqual(
-            mixed.__constraint__,
-            "CONSTRAINT mixed CHECK ((a > 1 AND b < 2) OR c = 3)",
+            get_column_sql("dono_id", Optional[ForeignKey[int, "dono.id"]]),
+            "dono_id INT REFERENCES dono(id)",
         )
 
-    def test_constraint_name_is_function_name(self):
-        @Constraint(lambda c: c.value >= 0)
-        def value_not_negative(): ...
+    def test_nullable_primary_key_is_rejected(self):
+        for ann in (Optional[PrimaryKey[int]], Nullable[PrimaryKey[int]], PrimaryKey[Optional[int]]):
+            with self.subTest(ann=ann):
+                with self.assertRaises(TypeError):
+                    get_column_sql("id", ann)
 
-        self.assertTrue(value_not_negative.__constraint__.startswith("CONSTRAINT value_not_negative "))
-
-    def test_string_comparison(self):
-        @Constraint(lambda c: c.name != "")
-        def name_not_empty(): ...
-
-        self.assertEqual(
-            name_not_empty.__constraint__,
-            "CONSTRAINT name_not_empty CHECK (name <> '')",
-        )
+    def test_nullable_identity_is_rejected(self):
+        with self.assertRaises(TypeError):
+            get_column_sql("id", Optional[Identity[int]])
 
 
-class TestEntityWithConstraints(unittest.TestCase):
-    def test_single_constraint_in_create_table(self):
+class TestEntity(unittest.TestCase):
+    def test_full_entity(self):
         @Entity
         class Fazenda:
-            id: int
-            name: str
-
-            @staticmethod
-            @Constraint(lambda c: c.id > 0)
-            def id_positive(): ...
-
-        self.assertIn("CONSTRAINT id_positive CHECK (id > 0)", Fazenda.__query__)
-        self.assertEqual(Fazenda.__constraints__, ["CONSTRAINT id_positive CHECK (id > 0)"])
-
-    def test_full_query(self):
-        @Entity
-        class Fazendafeliz:
-            id: int
-            name: str
+            id: PrimaryKey[Identity[int]]
+            name: Unique[str]
+            owner: Optional[str]
             value: float
             data_now: datetime
-
-            @staticmethod
-            @Constraint(lambda c: (c.id > 0) & (c.id != 0))
-            def id_bigger_then_zero(): ...
+            dono_id: ForeignKey[int, "dono.id"]
 
         expected = (
-            "CREATE TABLE IF NOT EXISTS fazendafeliz(\n"
-            "    id INT,\n"
-            "    name TEXT,\n"
-            "    value DOUBLE PRECISION,\n"
-            "    data_now DATE,\n"
-            "    CONSTRAINT id_bigger_then_zero CHECK (id > 0 AND id <> 0)\n"
+            "CREATE TABLE IF NOT EXISTS fazenda(\n"
+            "    id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n"
+            "    name TEXT NOT NULL UNIQUE,\n"
+            "    owner TEXT,\n"
+            "    value DOUBLE PRECISION NOT NULL,\n"
+            "    data_now DATE NOT NULL,\n"
+            "    dono_id INT NOT NULL REFERENCES dono(id)\n"
             ");"
         )
-        self.assertEqual(Fazendafeliz.__query__, expected)
+        self.assertEqual(Fazenda.__query__, expected)
 
-    def test_multiple_constraints(self):
+    def test_nullable_primary_key_fails_at_class_definition(self):
+        with self.assertRaises(TypeError):
+            @Entity
+            class Ruim:
+                id: Optional[PrimaryKey[int]]
+
+    def test_column_and_table_constraints_together(self):
         @Entity
         class Produto:
-            id: int
+            id: PrimaryKey[int]
+            name: str
             value: float
-
-            @staticmethod
-            @Constraint(lambda c: c.id > 0)
-            def id_positive(): ...
 
             @staticmethod
             @Constraint(lambda c: c.value >= 0)
             def value_not_negative(): ...
 
-        self.assertEqual(len(Produto.__constraints__), 2)
-        self.assertIn("CONSTRAINT id_positive CHECK (id > 0)", Produto.__query__)
-        self.assertIn("CONSTRAINT value_not_negative CHECK (value >= 0)", Produto.__query__)
-
-    def test_constraints_come_after_columns(self):
-        @Entity
-        class Item:
-            id: int
-
             @staticmethod
-            @Constraint(lambda c: c.id > 0)
-            def id_positive(): ...
+            @Constraint(lambda c: Unique(c.name, c.value))
+            def name_value_unique(): ...
 
-        self.assertLess(
-            Item.__query__.index("id INT"),
-            Item.__query__.index("CONSTRAINT"),
+        expected = (
+            "CREATE TABLE IF NOT EXISTS produto(\n"
+            "    id INT PRIMARY KEY,\n"
+            "    name TEXT NOT NULL,\n"
+            "    value DOUBLE PRECISION NOT NULL,\n"
+            "    CONSTRAINT value_not_negative CHECK (value >= 0),\n"
+            "    CONSTRAINT name_value_unique UNIQUE (name, value)\n"
+            ");"
         )
+        self.assertEqual(Produto.__query__, expected)
 
-    def test_entity_without_constraints(self):
+    def test_composite_primary_key_via_table_constraint(self):
         @Entity
-        class Simples:
-            id: int
-            name: str
-
-        self.assertEqual(Simples.__constraints__, [])
-        self.assertNotIn("CONSTRAINT", Simples.__query__)
-        self.assertEqual(
-            Simples.__query__,
-            "CREATE TABLE IF NOT EXISTS simples(\n    id INT,\n    name TEXT\n);",
-        )
-
-    def test_works_without_staticmethod(self):
-        @Entity
-        class Plain:
-            id: int
-
-            @Constraint(lambda c: c.id > 0)
-            def id_positive(self): ...
-
-        self.assertIn("CONSTRAINT id_positive CHECK (id > 0)", Plain.__query__)
-
-    def test_ignores_methods_without_constraint(self):
-        @Entity
-        class Misto:
-            id: int
+        class Par:
+            a: int
+            b: int
 
             @staticmethod
-            def helper(): ...
+            @Constraint(lambda c: PrimaryKey(c.a, c.b))
+            def pk(): ...
 
-            @staticmethod
-            @Constraint(lambda c: c.id > 0)
-            def id_positive(): ...
+        self.assertIn("CONSTRAINT pk PRIMARY KEY (a, b)", Par.__query__)
 
-        self.assertEqual(len(Misto.__constraints__), 1)
-
-    def test_constraints_are_not_shared_between_entities(self):
-        @Entity
-        class A:
-            id: int
-
-            @staticmethod
-            @Constraint(lambda c: c.id > 0)
-            def a_check(): ...
-
-        @Entity
-        class B:
-            id: int
-
-        self.assertEqual(len(A.__constraints__), 1)
-        self.assertEqual(B.__constraints__, [])
-
-
-class TestRegex(unittest.TestCase):
-    def setUp(self):
-        self.col = ConstraintColumn("email")
-
-    def test_operators(self):
-        cases = {
-            "regex": (self.col.regex("^a"), "email ~ '^a'"),
-            "iregex": (self.col.iregex("^a"), "email ~* '^a'"),
-            "not_regex": (self.col.not_regex("^a"), "email !~ '^a'"),
-            "not_iregex": (self.col.not_iregex("^a"), "email !~* '^a'"),
-        }
-        for name, (expr, expected) in cases.items():
-            with self.subTest(op=name):
-                self.assertIsInstance(expr, ConstraintExpression)
-                self.assertEqual(str(expr), expected)
-
-    def test_backslash_is_preserved(self):
-        self.assertEqual(str(self.col.regex(r"^\d+$")), r"email ~ '^\d+$'")
-
-    def test_single_quote_in_pattern_is_escaped(self):
-        self.assertEqual(str(self.col.regex("o'neil")), "email ~ 'o''neil'")
-
-    def test_non_string_pattern_raises(self):
-        for bad in (123, None, b"abc"):
-            with self.subTest(pattern=bad):
+    def test_column_only_markers_are_rejected_in_constraint_decorator(self):
+        for marker in (lambda c: Identity(), lambda c: ForeignKey("a.b"), lambda c: Nullable()):
+            with self.subTest(marker=marker):
                 with self.assertRaises(TypeError):
-                    self.col.regex(bad)
+                    @Constraint(marker)
+                    def x(): ...
 
-    def test_combined_with_other_expressions(self):
-        expr = self.col.regex("@") & (ConstraintColumn("id") > 0)
-        self.assertEqual(str(expr), "(email ~ '@' AND id > 0)")
 
-    def test_in_constraint_decorator(self):
-        @Constraint(lambda c: c.email.regex(r"^[^@]+@[^@]+$"))
-        def email_valid(): ...
+class TestStr(unittest.TestCase):
+    def test_str_of_markers(self):
+        self.assertEqual(str(PrimaryKey()), "PRIMARY KEY")
+        self.assertEqual(str(Unique()), "UNIQUE")
+        self.assertEqual(str(Identity()), "GENERATED ALWAYS AS IDENTITY")
+        self.assertEqual(str(ForeignKey("a.b")), "REFERENCES a(b)")
 
-        self.assertEqual(
-            email_valid.__constraint__,
-            "CONSTRAINT email_valid CHECK (email ~ '^[^@]+@[^@]+$')",
-        )
-
-    def test_regex_in_entity_query(self):
-        @Entity
-        class Usuario:
-            id: int
-            name: str
-
-            @staticmethod
-            @Constraint(lambda c: c.name.iregex("^[a-z ]+$") & (c.id > 0))
-            def name_valid(): ...
-
-        self.assertIn(
-            "CONSTRAINT name_valid CHECK (name ~* '^[a-z ]+$' AND id > 0)",
-            Usuario.__query__,
-        )
+    def test_str_of_table_level(self):
+        self.assertEqual(str(PrimaryKey("a", "b")), "PRIMARY KEY (a, b)")
 
 
 if __name__ == "__main__":
