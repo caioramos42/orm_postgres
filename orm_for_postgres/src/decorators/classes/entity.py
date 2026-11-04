@@ -25,9 +25,7 @@ Uso:
     @Entity(table_name="usuarios")             # nome de tabela customizado
     class User: ...
 """
-import enum
 import inspect
-import math
 import re
 from dataclasses import dataclass
 from types import UnionType
@@ -65,61 +63,6 @@ T = TypeVar("T")
 # Regras de FK
 # --------------------------------------------------------------------------- #
 
-def to_sql_literal(value: Any) -> str:
-    """Converte um valor Python em literal SQL."""
-    if isinstance(value, _RawSQL):
-        return value.expression
-    if value is None:
-        return "NULL"
-    if isinstance(value, bool):                      # antes de int (bool é int)
-        return "TRUE" if value else "FALSE"
-    if isinstance(value, enum.Enum):                 # antes de int/str (IntEnum, StrEnum)
-        return to_sql_literal(value.value)
-    if isinstance(value, float):
-        return str(value) if math.isfinite(value) else f"'{value}'"
-    if isinstance(value, Decimal):
-        return str(value) if value.is_finite() else f"'{value}'"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str):
-        return "'" + value.replace("'", "''") + "'"
-    if isinstance(value, (dt.datetime, dt.date, dt.time)):
-        return f"'{value.isoformat()}'"
-    if isinstance(value, dt.timedelta):
-        return f"'{value.total_seconds()} seconds'"
-    if isinstance(value, uuid.UUID):
-        return f"'{value}'"
-    if isinstance(value, (bytes, bytearray)):
-        return "'\\x" + bytes(value).hex() + "'"
-    if isinstance(value, dict):
-        return to_sql_literal(json.dumps(value))
-    raise TypeError(
-        f"valor default do tipo {type(value).__name__} não suportado; "
-        f'use sql("...") para escrever a expressão SQL manualmente'
-    )
-
-def _default_clause(name: str, default: Any, nullable: bool) -> str:
-    """Devolve 'DEFAULT <literal>' ou '' quando não há default."""
-    if default is _MISSING:
-        return ""
-    if default is None:
-        if nullable:
-            return ""          # NULL já é o default implícito de uma coluna nullable
-        raise TypeError(
-            f"column {name!r}: default None em coluna NOT NULL; "
-            f"use Optional[...] ou outro valor"
-        )
-    return f"DEFAULT {to_sql_literal(default)}"
- 
- 
-def _get_default(cls: type, name: str) -> Any:
-    """Valor atribuído a `name` na classe (ou nas bases), ou _MISSING."""
-    for klass in cls.__mro__:
-        if klass is object or klass is EntityBase:
-            continue
-        if name in vars(klass):
-            return vars(klass)[name]
-    return _MISSING
 
 
 @dataclass(frozen=True)
