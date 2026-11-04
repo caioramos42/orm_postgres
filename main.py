@@ -9,14 +9,16 @@ from orm_for_postgres.src.decorators.functions.transactions import Rollback
 from orm_for_postgres.src.migrations.make_migration import make_migration
 from orm_for_postgres.src.types.sql_types import BigInt
 from datetime import datetime
-
+from decimal import Decimal
 load_dotenv()
 
 @Entity
 class FazendaTriste:
-    id: PrimaryKey[Identity[BigInt]]
-    name : Optional[str]
-    value: float
+    id: PrimaryKey[Identity[int]]
+    value: Identity[float]
+    alqueres: BigInt
+    name : Optional[str] = "flamengooo"
+    
 
     @Constraint(lambda c: (c.id > 0) & (c.id != 0))
     def id_bigger_then_zero():...
@@ -31,16 +33,13 @@ class FazendaFeliz:
     name : Optional[str]
     value: Unique[float]
     data_now: datetime
-    fazenda_triste_id: Optional[FazendaTriste]
-    
-    # @Constraint(lambda c: ForeignKey(FazendaTriste, "id"))
-    # def fazenda_triste_id_fk():...
+    fazenda_triste_value_fk: Optional[FazendaTriste]
     
     @Constraint(lambda c: (c.id > 0) & (c.id != 0))
     def id_bigger_then_zero():...
 
-    # @Constraint(lambda c: Unique(c.value))
-    # def value_unique():...
+    @Constraint(lambda c: Unique(c.value))
+    def value_unique():...
     
     @Query(
            "SELECT *",
@@ -68,6 +67,12 @@ class FazendaFeliz:
     
 make_migration(FazendaFeliz)
 make_migration(FazendaTriste)
+
+
+
+
+
+
 # @Transaction
 # class Transaction_test():
 #     @staticmethod

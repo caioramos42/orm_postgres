@@ -58,7 +58,8 @@ class _ColumnListConstraint(DBConstraint):
 class PrimaryKey(_ColumnListConstraint):
     keyword = "PRIMARY KEY"
     implies_not_null = True
-
+class Default(_ColumnListConstraint):
+    keyword = "DEFAULT"
 class Unique(_ColumnListConstraint):
     keyword = "UNIQUE"
 
