@@ -4,36 +4,39 @@ from typing import Any, Callable
 
 from orm_for_postgres.src.decorators.functions.with_context import With_context
 
-class TransactionDecoratorFunction:
-    def __init__(self, func: Callable, roll_back: Callable, save_point: bool):
-        self.__roll_back: TransactionDecoratorFunction
-        self.__save_point: bool
-    
-    def set_rollback(self, rollback: TransactionDecoratorFunction) -> None:
-        self.__roll_back = rollback
 
-    def set_savepoint(self) -> None:
-        self.__save_point = True
-    
-    def __call__(self, *args: Any, **kwds: Any) -> Any: pass
-        
-def Rollback(last_point: Callable) -> Callable:
-    def decorator(now: Callable) -> TransactionDecoratorFunction:
-        transaction_decorator_function: TransactionDecoratorFunction = TransactionDecoratorFunction(now, last_point, False)
-        return transaction_decorator_function
-    return decorator
+def _parameter_values(
+    func: Callable,
+    available_arguments: dict[str, Any],
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    signature = inspect.signature(func)
+    parameters = tuple(signature.parameters.values())
+    if getattr(func, "__query_has_receiver__", False) and parameters:
+        parameters = parameters[1:]
 
-def SavePoint(now: TransactionDecoratorFunction) -> TransactionDecoratorFunction:
-    now.set_savepoint()
-    return now
+    args = []
+    kwargs = {}
+    for parameter in parameters:
+        if parameter.name not in available_arguments:
+            if parameter.default is inspect.Parameter.empty:
+                raise TypeError(
+                    f"transaction is missing argument {parameter.name!r} "
+                    f"required by query {func.__qualname__}"
+                )
+            continue
+        value = available_arguments[parameter.name]
+        if parameter.kind is parameter.POSITIONAL_ONLY:
+            args.append(value)
+        elif parameter.kind in (
+            parameter.POSITIONAL_OR_KEYWORD,
+            parameter.KEYWORD_ONLY,
+        ):
+            kwargs[parameter.name] = value
+    return tuple(args), kwargs
 
 
 def Transaction(*funcs: Callable) -> Callable:
-    """Run Query-decorated functions in one context.
-
-    Can be used as ``@Transaction(query_a, query_b)`` or called directly as
-    ``Transaction(query_a, query_b)(...)``.
-    """
+    """Execute Query methods in order, either directly or via a decorator."""
     if not funcs:
         raise ValueError("Transaction requires at least one query")
 
@@ -78,26 +81,10 @@ def Transaction(*funcs: Callable) -> Callable:
                 available_arguments.pop(receiver_name)
 
             results = []
-            for func, (executor, query_has_receiver, _) in zip(funcs, queries):
-                query_signature = inspect.signature(func)
-                query_parameters = tuple(query_signature.parameters.values())
-                if query_has_receiver and query_parameters:
-                    query_parameters = query_parameters[1:]
-
-                query_args = []
-                query_kwargs = {}
-                for parameter in query_parameters:
-                    if parameter.name not in available_arguments:
-                        continue
-                    value = available_arguments[parameter.name]
-                    if parameter.kind is parameter.POSITIONAL_ONLY:
-                        query_args.append(value)
-                    elif parameter.kind in (
-                        parameter.POSITIONAL_OR_KEYWORD,
-                        parameter.KEYWORD_ONLY,
-                    ):
-                        query_kwargs[parameter.name] = value
-
+            for func, (executor, _, _) in zip(funcs, queries):
+                query_args, query_kwargs = _parameter_values(
+                    func, available_arguments
+                )
                 results.append(executor(ctx, *query_args, **query_kwargs))
             return results
 

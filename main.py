@@ -14,9 +14,9 @@ load_dotenv()
 @Entity
 class FazendaTriste:
     id: PrimaryKey[Identity[int]]
-    value: Identity[SmallInt]
     alqueres: BigInt
     money: Collumn[Numeric(1,2)]
+    value: Identity[SmallInt]
     name : Optional[str] = "flamengooo"
     
 
@@ -33,6 +33,7 @@ class FazendaFeliz:
     name : Optional[str]
     value: Unique[SmallInt]
     data_now: datetime
+    
     fazenda_triste_value_fk: Optional[FazendaTriste]
     
     @Constraint(lambda c: (c.id > 0) & (c.id != 0))

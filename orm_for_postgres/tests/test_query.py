@@ -6,7 +6,14 @@ from orm_for_postgres.src.decorators.functions.query import (
     QueryInsert,
     QuerySelect,
 )
-from orm_for_postgres.src.decorators.functions.transactions import Transaction
+from orm_for_postgres.src.decorators.classes.transaction import (
+    Rollback,
+    SavePoint,
+    Transaction as ClassTransaction,
+)
+from orm_for_postgres.src.decorators.functions.transactions import (
+    Transaction as FunctionTransaction,
+)
 
 
 class TestQuery(unittest.TestCase):
@@ -139,7 +146,7 @@ class TestQuery(unittest.TestCase):
         def find_farm(name, id):
             ...
 
-        run = Transaction(update_farm, find_farm)
+        run = FunctionTransaction(update_farm, find_farm)
         result = run("green", 4)
 
         self.assertEqual(result, [[{"id": 1}], [{"id": 1}]])
@@ -177,7 +184,7 @@ class TestQuery(unittest.TestCase):
                 ...
 
         queries = FarmQueries()
-        run = Transaction(queries.update_farm, queries.find_farm)
+        run = FunctionTransaction(queries.update_farm, queries.find_farm)
 
         result = run("green", 4)
 
@@ -196,7 +203,7 @@ class TestQuery(unittest.TestCase):
             def find_farm(self, id):
                 ...
 
-        run = Transaction(FarmQueries.find_farm)
+        run = FunctionTransaction(FarmQueries.find_farm)
 
         result = run(FarmQueries(), 4)
 
@@ -215,7 +222,7 @@ class TestQuery(unittest.TestCase):
             def update_farm(self, name, id):
                 ...
 
-            @Transaction(find_farm, update_farm)
+            @FunctionTransaction(find_farm, update_farm)
             def update_and_find(self, id: int, name: str) -> None:
                 raise AssertionError("transaction declaration body must not run")
 
@@ -234,15 +241,143 @@ class TestQuery(unittest.TestCase):
 
     def test_transaction_rejects_strings_instead_of_query_functions(self):
         with self.assertRaisesRegex(TypeError, "decorated with Query"):
-            Transaction("find_farm")
+            FunctionTransaction("find_farm")
 
     def test_transaction_rejects_non_query_functions(self):
         with self.assertRaisesRegex(TypeError, "accepts only functions decorated"):
-            Transaction(lambda: None)
+            FunctionTransaction(lambda: None)
+
+    def test_transaction_class_executes_actions_in_declaration_order(self):
+        class FarmTransaction:
+            @staticmethod
+            @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+            @SavePoint
+            def create_farm(id):
+                ...
+
+            @staticmethod
+            @QueryInsert("UPDATE farm SET name = %s WHERE id = %s")
+            def rename_farm(id, name):
+                ...
+
+            @staticmethod
+            @QuerySelect("SELECT * FROM farm WHERE id = %s")
+            def find_farm(id):
+                ...
+
+        class FarmService:
+            @ClassTransaction(FarmTransaction)
+            def create_and_find(self, id, name):
+                raise AssertionError("transaction declaration body must not run")
+
+        results = FarmService().create_and_find(id=5, name="green")
+
+        self.assertEqual(len(results), 3)
+        self.assertEqual(
+            [call.args[0] for call in self.cursor.execute.call_args_list],
+            [
+                "INSERT INTO farm (id) VALUES (%s);",
+                "SAVEPOINT orm_sp_0_create_farm",
+                "UPDATE farm SET name = %s WHERE id = %s;",
+                "SELECT * FROM farm WHERE id = %s;",
+            ],
+        )
+        self.context_manager.__enter__.assert_called_once_with()
+        self.context_manager.__exit__.assert_called_once_with(None, None, None)
+
+    def test_transaction_class_supports_instance_query_methods(self):
+        class FarmTransaction:
+            @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+            def create_farm(self, id):
+                ...
+
+            @QuerySelect("SELECT * FROM farm WHERE id = %s")
+            def find_farm(self, id):
+                ...
+
+        class FarmService:
+            @ClassTransaction(FarmTransaction)
+            def create_and_find(self, id):
+                ...
+
+        FarmService().create_and_find(id=5)
+
+        self.assertEqual(
+            [call.args for call in self.cursor.execute.call_args_list],
+            [
+                ("INSERT INTO farm (id) VALUES (%s);", (5,)),
+                ("SELECT * FROM farm WHERE id = %s;", (5,)),
+            ],
+        )
+
+    def test_transaction_class_rolls_back_to_marked_savepoint_and_stops(self):
+        class FarmTransaction:
+            @staticmethod
+            @SavePoint
+            @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+            def create_farm(id):
+                ...
+
+            @staticmethod
+            @Rollback(create_farm)
+            @QueryInsert("UPDATE farm SET name = %s WHERE id = %s")
+            def rename_farm(id, name):
+                ...
+
+            @staticmethod
+            @QuerySelect("SELECT * FROM farm WHERE id = %s")
+            def find_farm(id):
+                ...
+
+        class FarmService:
+            @ClassTransaction(FarmTransaction)
+            def create_and_find(self, id, name):
+                ...
+
+        def execute(sql, params=None):
+            if sql.startswith("UPDATE"):
+                raise RuntimeError("update failed")
+            return None
+
+        self.cursor.execute.side_effect = execute
+
+        with self.assertRaisesRegex(RuntimeError, "update failed"):
+            FarmService().create_and_find(id=5, name="green")
+
+        self.assertEqual(
+            [call.args[0] for call in self.cursor.execute.call_args_list],
+            [
+                "INSERT INTO farm (id) VALUES (%s);",
+                "SAVEPOINT orm_sp_0_create_farm",
+                "UPDATE farm SET name = %s WHERE id = %s;",
+                "ROLLBACK TO SAVEPOINT orm_sp_0_create_farm",
+            ],
+        )
+
+    def test_transaction_class_requires_rollback_target_to_precede_action(self):
+        @SavePoint
+        @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+        def later_step(id):
+            ...
+
+        with self.assertRaisesRegex(ValueError, "earlier query method"):
+            class InvalidTransaction:
+                @staticmethod
+                @Rollback(later_step)
+                @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+                def first(id):
+                    ...
+
+                @staticmethod
+                @QueryInsert("INSERT INTO farm (id) VALUES (%s)")
+                def later(id):
+                    ...
+
+            ClassTransaction(InvalidTransaction)
 
     def test_transaction_requires_at_least_one_query(self):
         with self.assertRaisesRegex(ValueError, "at least one query"):
-            Transaction()
+            FunctionTransaction()
 
 
 if __name__ == "__main__":

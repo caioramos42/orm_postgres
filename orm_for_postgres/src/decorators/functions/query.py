@@ -54,7 +54,7 @@ def _make_decorator(sql: tuple[str, ...], commit: bool) -> Callable:
             else sig
         )
 
-        def execute(ctx, *args, should_commit: bool, **kwargs):
+        def execute(ctx, *args, should_commit: bool, rollback_on_error: bool, **kwargs):
             params = _bind_params(query_sig, args, kwargs)
             try:
                 ctx.cursor.execute(query, params)
@@ -67,7 +67,8 @@ def _make_decorator(sql: tuple[str, ...], commit: bool) -> Callable:
                     ctx.conn.commit()
                 return result
             except Exception:
-                ctx.conn.rollback()
+                if rollback_on_error:
+                    ctx.conn.rollback()
                 raise
 
         @wraps(func)
@@ -79,15 +80,32 @@ def _make_decorator(sql: tuple[str, ...], commit: bool) -> Callable:
                         f"unbound query method {func.__qualname__} requires an instance"
                     )
                 args = args[1:]
-            return execute(ctx, *args, should_commit=commit, **kwargs)
+            return execute(
+                ctx,
+                *args,
+                should_commit=commit,
+                rollback_on_error=True,
+                **kwargs,
+            )
 
         def execute_with_context(ctx, *args, **kwargs):
-            return execute(ctx, *args, should_commit=False, **kwargs)
+            return execute(
+                ctx,
+                *args,
+                should_commit=False,
+                rollback_on_error=False,
+                **kwargs,
+            )
 
         wrapper.__query = sql
         wrapper.__original = func
         wrapper.__query_has_receiver__ = has_receiver
         wrapper.__execute_with_context__ = execute_with_context
+        wrapper.__transaction_savepoint__ = getattr(
+            func, "__transaction_savepoint__", False
+        )
+        if hasattr(func, "__transaction_rollback_to__"):
+            wrapper.__transaction_rollback_to__ = func.__transaction_rollback_to__
         return wrapper
 
     return decorator

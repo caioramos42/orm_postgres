@@ -280,6 +280,49 @@ lista na mesma ordem em que as funções foram passadas ao decorator. Como
 no corpo da classe, não `self.rename`/`self.find`. Consultas chamadas
 diretamente continuam abrindo seu próprio contexto.
 
+### Transação declarada por classe
+
+Para executar uma sequência de queries declaradas em uma classe, importe
+`Transaction` de `decorators.classes.transaction`. Esse decorator é separado
+do `Transaction` de `decorators.functions.transactions`, que continua atendendo
+transações montadas diretamente com referências a funções:
+
+```python
+from orm_for_postgres.src.decorators.classes.transaction import (
+    Rollback,
+    SavePoint,
+    Transaction,
+)
+
+
+class FarmSteps:
+    @staticmethod
+    @SavePoint
+    @Query("INSERT INTO farm (id) VALUES (%s)")
+    def create_farm(id: int) -> None: ...
+
+    @staticmethod
+    @Rollback(create_farm)
+    @Query("UPDATE farm SET name = %s WHERE id = %s")
+    def rename_farm(name: str, id: int) -> None: ...
+
+
+class FarmService:
+    @Transaction(FarmSteps)
+    def create_and_rename(self, name: str, id: int) -> None: ...
+
+
+FarmService().create_and_rename("Green Farm", 1)
+```
+
+As queries são executadas na ordem em que aparecem na classe e compartilham um
+único contexto. Métodos estáticos e métodos de instância são aceitos. Os
+argumentos da função decorada são encaminhados para cada query pelos nomes dos
+parâmetros. `@SavePoint` cria um savepoint depois que a query marcada tem
+sucesso; `@Rollback(funcao_anterior)` aponta para uma query anterior marcada
+com `@SavePoint`. Se uma query marcada com `@Rollback` falhar, a transação
+retorna ao savepoint, interrompe a sequência e propaga a exceção.
+
 ## Gerando arquivos SQL
 
 `make_migration` grava o DDL gerado em um arquivo `.sql`:
