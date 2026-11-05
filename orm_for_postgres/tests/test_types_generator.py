@@ -21,6 +21,18 @@ class TestTypeSqlConversors(unittest.TestCase):
         sql_type = get_sql_type('var_name', Numeric(1,2))
         self.assertEqual(sql_type, 'var_name NUMERIC(1,2)')
 
+    def test_varchar_type(self):
+        sql_type = get_sql_type('var_name', Varchar(50))
+        self.assertEqual(sql_type, 'var_name VARCHAR(50)')
+
+    def test_column_wrapper_unwraps_parameterized_type(self):
+        sql_type = get_sql_type('var_name', Collumn[Numeric(1, 2)])
+        self.assertEqual(sql_type, 'var_name NUMERIC(1,2)')
+
+    def test_column_wrapper_unwraps_builtin_type(self):
+        sql_type = get_sql_type('var_name', Collumn[str])
+        self.assertEqual(sql_type, 'var_name TEXT')
+
     def test_bigint_type(self):
         sql_type = get_sql_type('var_name', BigInt)
         self.assertEqual(sql_type, 'var_name BIGINT')

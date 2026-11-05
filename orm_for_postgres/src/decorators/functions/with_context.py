@@ -13,10 +13,11 @@ def With_context(database=None):
             ctx.cursor.execute("SELECT * FROM table")
             return [dict(row) for row in ctx.cursor.fetchall()]
     """
-    def decorator(func):
-        @wraps(func)
+    def decorator(*func):
+        @wraps(*func)
         def wrapper(*args, **kwargs):
             with Context(database) as ctx:
-                return func(ctx, *args, **kwargs)
+                for f in func:
+                    return f(ctx, *args, **kwargs)
         return wrapper
     return decorator

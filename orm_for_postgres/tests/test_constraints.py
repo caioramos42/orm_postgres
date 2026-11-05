@@ -30,8 +30,13 @@ class TestSubscript(unittest.TestCase):
         self.assertEqual([type(m) for m in markers], [Identity, PrimaryKey])
 
     def test_foreign_key_keeps_reference(self):
-        marker = get_args(ForeignKey[int, "fazenda.id"])[1]
-        self.assertEqual((marker.table, marker.column), ("fazenda", "id"))
+        @Entity
+        class Fazenda:
+            id: PrimaryKey[int]
+
+        marker = get_args(ForeignKey[int, Fazenda])[1]
+        self.assertIs(marker.reference, Fazenda)
+        self.assertEqual((marker.table, marker.reference_column), ("fazenda", "id"))
 
     def test_foreign_key_requires_reference(self):
         with self.assertRaises(TypeError):
@@ -40,7 +45,7 @@ class TestSubscript(unittest.TestCase):
     def test_foreign_key_invalid_reference(self):
         for bad in ("fazenda", "a.b.c", "", "a.", ".b"):
             with self.subTest(ref=bad):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(TypeError):
                     ForeignKey[int, bad]
 
     def test_extra_args_rejected_where_not_supported(self):
@@ -118,14 +123,22 @@ class TestColumnSql(unittest.TestCase):
         )
 
     def test_foreign_key(self):
+        @Entity
+        class Dono:
+            id: PrimaryKey[int]
+
         self.assertEqual(
-            get_column_sql("dono_id", ForeignKey[int, "dono.id"]),
+            get_column_sql("dono_id", ForeignKey[int, Dono]),
             "dono_id INT NOT NULL REFERENCES dono(id)",
         )
 
     def test_optional_foreign_key(self):
+        @Entity
+        class Dono:
+            id: PrimaryKey[int]
+
         self.assertEqual(
-            get_column_sql("dono_id", Optional[ForeignKey[int, "dono.id"]]),
+            get_column_sql("dono_id", Optional[ForeignKey[int, Dono]]),
             "dono_id INT REFERENCES dono(id)",
         )
 
@@ -143,13 +156,17 @@ class TestColumnSql(unittest.TestCase):
 class TestEntity(unittest.TestCase):
     def test_full_entity(self):
         @Entity
+        class Dono:
+            id: PrimaryKey[int]
+
+        @Entity
         class Fazenda:
             id: PrimaryKey[Identity[int]]
             name: Unique[str]
             owner: Optional[str]
             value: float
             data_now: datetime
-            dono_id: ForeignKey[int, "dono.id"]
+            dono_id: ForeignKey[int, Dono]
 
         expected = (
             "CREATE TABLE IF NOT EXISTS fazenda(\n"
@@ -186,7 +203,7 @@ class TestEntity(unittest.TestCase):
 
         expected = (
             "CREATE TABLE IF NOT EXISTS produto(\n"
-            "    id INT PRIMARY KEY,\n"
+            "    id INT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,\n"
             "    name TEXT NOT NULL,\n"
             "    value DOUBLE PRECISION NOT NULL,\n"
             "    CONSTRAINT value_not_negative CHECK (value >= 0),\n"
@@ -208,7 +225,11 @@ class TestEntity(unittest.TestCase):
         self.assertIn("CONSTRAINT pk PRIMARY KEY (a, b)", Par.__query__)
 
     def test_column_only_markers_are_rejected_in_constraint_decorator(self):
-        for marker in (lambda c: Identity(), lambda c: ForeignKey("a.b"), lambda c: Nullable()):
+        for marker in (
+            lambda c: Identity(),
+            lambda c: ForeignKey(int),
+            lambda c: Nullable(),
+        ):
             with self.subTest(marker=marker):
                 with self.assertRaises(TypeError):
                     @Constraint(marker)
@@ -220,7 +241,11 @@ class TestStr(unittest.TestCase):
         self.assertEqual(str(PrimaryKey()), "PRIMARY KEY")
         self.assertEqual(str(Unique()), "UNIQUE")
         self.assertEqual(str(Identity()), "GENERATED ALWAYS AS IDENTITY")
-        self.assertEqual(str(ForeignKey("a.b")), "REFERENCES a(b)")
+        @Entity
+        class Fazenda:
+            id: PrimaryKey[int]
+
+        self.assertEqual(str(ForeignKey(Fazenda)), "REFERENCES fazenda(id)")
 
     def test_str_of_table_level(self):
         self.assertEqual(str(PrimaryKey("a", "b")), "PRIMARY KEY (a, b)")

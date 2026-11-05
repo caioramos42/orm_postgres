@@ -1,13 +1,26 @@
+from typing import Any
+
+
 class DBType(type):    
     def __str__(cls) -> str:
         return cls.__name__.upper()
+
+
 class Collumn:
+    """Wrapper for a SQL type value used in an entity annotation."""
+
+    def __init__(self, type_value: Any):
+        self.type_value = type_value
+
     def __class_getitem__(cls, params):
-        if not isinstance(params, tuple):
-            cls.params = (params,)
-        else:
-            cls.params = params
-        return cls
+        if isinstance(params, tuple):
+            if len(params) != 1:
+                raise TypeError("Collumn[...] expects exactly one SQL type")
+            params = params[0]
+        return cls(params)
+
+    def __repr__(self) -> str:
+        return f"Collumn[{self.type_value!r}]"
 
 class Serial(metaclass=DBType): pass
 
@@ -23,7 +36,7 @@ class SmallInt(int, metaclass=DBType): pass
 
 class Real(float, metaclass=DBType): pass
 
-class Varchar(str, metaclass=DBType):
+class Varchar(metaclass=DBType):
     def __init__(self, lenght: int):
         self.lenght: int = lenght
         
@@ -36,7 +49,7 @@ class Varchar(str, metaclass=DBType):
     def __len__(self) -> int:
         return self.lenght
 
-class Numeric(float, metaclass=DBType):
+class Numeric(metaclass=DBType):
     def __init__(self, pressision: int, scale: int):
         self.precision = pressision
         self.scale = scale

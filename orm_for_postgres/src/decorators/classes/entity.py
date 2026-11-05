@@ -26,8 +26,13 @@ Uso:
     class User: ...
 """
 import inspect
+import json
+import math
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from enum import Enum
 from types import UnionType
 from typing import (
     Annotated,
@@ -42,6 +47,7 @@ from typing import (
     get_origin,
     overload,
 )
+from uuid import UUID
 
 from orm_for_postgres.src.constraints.constraints import (
     DBConstraint,
@@ -57,6 +63,7 @@ from orm_for_postgres.src.decorators.classes.base_entity import (
 from orm_for_postgres.src.types.checkers import get_sql_type
 
 T = TypeVar("T")
+_MISSING = object()
 
 
 # --------------------------------------------------------------------------- #
@@ -182,6 +189,69 @@ def _is_entity(base: Any) -> bool:
     return isinstance(base, type) and issubclass(base, EntityBase)
 
 
+def _get_field_default(cls: type, name: str) -> Any:
+    """Get a declared default for an annotated field, including inherited ones."""
+    for parent in cls.__mro__:
+        if parent is object or parent is EntityBase:
+            continue
+        if name in vars(parent):
+            return vars(parent)[name]
+    return _MISSING
+
+
+def _quote_sql_string(value: str) -> str:
+    if "\0" in value:
+        raise ValueError("PostgreSQL string defaults cannot contain NULL characters")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _sql_literal(value: Any) -> str:
+    """Convert a Python default value to a safe SQL literal."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, Enum):
+        return _sql_literal(value.value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (float, Decimal)):
+        if not math.isfinite(value):
+            raise TypeError("non-finite numeric defaults are not supported")
+        return str(value)
+    if isinstance(value, str):
+        return _quote_sql_string(value)
+    if isinstance(value, (datetime, date, time)):
+        return _quote_sql_string(value.isoformat())
+    if isinstance(value, timedelta):
+        return _quote_sql_string(f"{value.total_seconds()} seconds")
+    if isinstance(value, UUID):
+        return _quote_sql_string(str(value))
+    if isinstance(value, (dict, list)):
+        try:
+            json_value = json.dumps(
+                value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+        except (TypeError, ValueError) as error:
+            raise TypeError("default JSON value is not serializable") from error
+        return _quote_sql_string(json_value)
+    raise TypeError(
+        f"default value of type {type(value).__name__} is not supported"
+    )
+
+
+def _default_clause(name: str, value: Any, nullable: bool, markers: list[DBConstraint]) -> str:
+    if value is _MISSING:
+        return ""
+    if value is None and not nullable:
+        raise TypeError(
+            f"column {name!r}: default None requires Optional[...] or Nullable[...]"
+        )
+    if any(isinstance(marker, Identity) for marker in markers):
+        raise TypeError(f"column {name!r}: identity columns cannot have a default")
+    return f"DEFAULT {_sql_literal(value)}"
+
+
 # --------------------------------------------------------------------------- #
 # Geração do SQL de cada coluna
 # --------------------------------------------------------------------------- #
@@ -190,6 +260,7 @@ def get_column_sql(
     name: str,
     annotation,
     rules: Sequence[FKRule],
+    default: Any = _MISSING,
 ) -> tuple[str, bool]:
     """Retorna (sql_da_coluna, é_primary_key)."""
     base, nullable, markers = parse_column(annotation)
@@ -227,6 +298,9 @@ def get_column_sql(
         parts = [get_sql_type(name, target_cols[ref_column])]
         if not nullable:
             parts.append("NOT NULL")
+        default_clause = _default_clause(name, default, nullable, markers)
+        if default_clause:
+            parts.append(default_clause)
         parts.append(fk_marker.column_sql())
         return " ".join(parts), False
 
@@ -245,6 +319,9 @@ def get_column_sql(
     parts = [get_sql_type(name, base)]
     if not nullable and not any(m.implies_not_null for m in markers):
         parts.append("NOT NULL")
+    default_clause = _default_clause(name, default, nullable, markers)
+    if default_clause:
+        parts.append(default_clause)
     parts.extend(m.column_sql() for m in markers)
     return " ".join(parts), is_pk
 
@@ -269,7 +346,10 @@ def _build_entity(
 
     annotations = collect_annotations(cls)
 
-    results = [get_column_sql(n, t, rules) for n, t in annotations.items()]
+    results = [
+        get_column_sql(n, t, rules, _get_field_default(cls, n))
+        for n, t in annotations.items()
+    ]
     columns = [sql for sql, _ in results]
     has_primary_key = any(is_pk for _, is_pk in results)
 

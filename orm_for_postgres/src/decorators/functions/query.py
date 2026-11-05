@@ -44,29 +44,50 @@ def _make_decorator(sql: tuple[str, ...], commit: bool) -> Callable:
 
     def decorator(func: Callable) -> Callable:
         sig = inspect.signature(func)
+        parameters = tuple(sig.parameters.values())
+        has_receiver = bool(
+            parameters and parameters[0].name in {"self", "cls"}
+        )
+        query_sig = (
+            sig.replace(parameters=parameters[1:])
+            if has_receiver
+            else sig
+        )
 
-        @wraps(func)
-        @With_context()
-        def wrapper(ctx, *args, **kwargs):
-            params = _bind_params(sig, args, kwargs)
+        def execute(ctx, *args, should_commit: bool, **kwargs):
+            params = _bind_params(query_sig, args, kwargs)
             try:
                 ctx.cursor.execute(query, params)
-                # description é None quando a query não devolve linhas
-                # (INSERT sem RETURNING, por exemplo)
                 result = (
                     [dict(row) for row in ctx.cursor.fetchall()]
                     if ctx.cursor.description is not None
                     else None
                 )
-                if commit:
+                if should_commit:
                     ctx.conn.commit()
                 return result
             except Exception:
                 ctx.conn.rollback()
                 raise
 
+        @wraps(func)
+        @With_context()
+        def wrapper(ctx, *args, **kwargs):
+            if has_receiver:
+                if not args:
+                    raise TypeError(
+                        f"unbound query method {func.__qualname__} requires an instance"
+                    )
+                args = args[1:]
+            return execute(ctx, *args, should_commit=commit, **kwargs)
+
+        def execute_with_context(ctx, *args, **kwargs):
+            return execute(ctx, *args, should_commit=False, **kwargs)
+
         wrapper.__query = sql
         wrapper.__original = func
+        wrapper.__query_has_receiver__ = has_receiver
+        wrapper.__execute_with_context__ = execute_with_context
         return wrapper
 
     return decorator

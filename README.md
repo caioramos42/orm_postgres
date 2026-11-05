@@ -83,6 +83,44 @@ automaticamente quando ela não é declarada; `PrimaryKey[Identity[T]]` deixa
 isso explícito. Se nenhuma chave primária for declarada, a geração atual
 adiciona uma coluna `id SERIAL` e uma chave primária para `id`.
 
+Valores atribuídos a campos anotados são convertidos em cláusulas SQL
+`DEFAULT`:
+
+```python
+@Entity
+class Preferencias:
+    id: PrimaryKey[Identity[int]]
+    idioma: str = "pt-BR"
+    tentativas: int = 3
+    ativado: bool = True
+    opcoes: dict = {"tema": "escuro"}
+    observacao: Optional[str] = None
+```
+
+Strings são escapadas, booleanos viram `TRUE`/`FALSE` e dicionários/listas são
+serializados como JSON. `None` gera `DEFAULT NULL` somente em colunas anuláveis;
+em colunas não anuláveis causa `TypeError`. Colunas `Identity` não aceitam
+default explícito. Valores de tipos não suportados também causam `TypeError`,
+em vez de serem inseridos no SQL sem validação.
+
+Tipos SQL parametrizados também podem ser usados como anotações. `Collumn` é
+um invólucro genérico: o checker o desempacota e converte o tipo interno para
+SQL. `Numeric` e `Varchar` podem ser instanciados diretamente:
+
+```python
+from orm_for_postgres.src.types.sql_types import Collumn, Numeric, Varchar
+
+
+@Entity
+class Medicao:
+    valor: Numeric(10, 2)
+    descricao: Varchar(50)
+    valor_empacotado: Collumn[Numeric(8, 3)]
+```
+
+O exemplo gera tipos `NUMERIC(10,2)`, `VARCHAR(50)` e `NUMERIC(8,3)`.
+O invólucro também aceita tipos sem parâmetros, como `Collumn[str]`.
+
 É possível escolher outro nome de tabela:
 
 ```python
@@ -208,6 +246,40 @@ como leitura, e `INSERT`, `UPDATE`, `DELETE` e `WITH` como escrita. Como
 `WITH` pode representar operações diferentes, escolha `QuerySelect` ou
 `QueryInsert` explicitamente nesses casos.
 
+Consultas também podem ser métodos de instância (não precisam ser
+`@staticmethod`). Declare as queries antes do método transacional e passe as
+próprias funções, sem aspas:
+
+```python
+from orm_for_postgres.src.decorators.functions.transactions import Transaction
+
+
+class FarmQueries:
+    @Query("UPDATE farm SET name = %s WHERE id = %s")
+    def rename(self, name: str, id: int) -> None: ...
+
+    @QuerySelect("SELECT * FROM farm WHERE name = %s AND id = %s")
+    def find(self, name: str, id: int) -> list[dict[str, Any]]: ...
+
+    @Transaction(rename, find)
+    def rename_and_find(
+        self, name: str, id: int
+    ) -> list[list[dict[str, Any]] | None]:
+        ...
+
+farm_queries = FarmQueries()
+results = farm_queries.rename_and_find("Green Farm", 1)
+```
+
+O corpo de `rename_and_find` serve como declaração da assinatura e não é
+executado. Cada consulta recebe, pelo nome, os argumentos correspondentes da
+assinatura do método transacional. `self` não é enviado ao SQL. Todas as
+consultas compartilham um único contexto e os resultados são retornados em uma
+lista na mesma ordem em que as funções foram passadas ao decorator. Como
+`self` só existe quando o método é chamado, passe `rename` e `find` diretamente
+no corpo da classe, não `self.rename`/`self.find`. Consultas chamadas
+diretamente continuam abrindo seu próprio contexto.
+
 ## Gerando arquivos SQL
 
 `make_migration` grava o DDL gerado em um arquivo `.sql`:
@@ -246,15 +318,13 @@ Os testes de consultas usam mocks para não precisar de um PostgreSQL ativo.
   sessão, identidade de objetos ou operações CRUD automáticas.
 - As consultas são SQL escrito manualmente. As anotações de tipo não validam
   automaticamente se os argumentos correspondem à quantidade de placeholders.
-- As operações decoradas abrem uma conexão por chamada; várias chamadas não
-  compartilham uma transação. Os módulos de transação existentes ainda não
-  fornecem uma API funcional completa.
+- Consultas chamadas diretamente abrem uma conexão por chamada. Para executar
+  várias consultas na mesma transação, use `Transaction` com as funções
+  decoradas por `Query` (incluindo métodos de instância).
 - A classificação de `Query` é baseada na primeira palavra do comando, não em
   um parser SQL.
 - O suporte a tipos e constraints é limitado e precisa de validação para cada
   uso; por exemplo, `datetime` é atualmente gerado como `DATE`.
-- Valores default atribuídos como atributos Python da entidade não são
-  convertidos automaticamente em `DEFAULT` no DDL.
 - A geração de migração não mantém histórico/versionamento nem aplica
   migrações.
 - O exemplo em `main.py` executa código ao ser importado. Evite importá-lo em
